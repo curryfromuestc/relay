@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -uo pipefail
+if [ $# -ne 5 ]; then
+  echo "usage: turn <agent> <repo-dir> <seconds> <prompt-file> <out-dir>" >&2
+  echo "agent: codex | codex:<model> | agy | agy:<model>" >&2
+  exit 2
+fi
+agent=$1 dir=$2 secs=$3 prompt=$4 out=$5
+[ -d "$dir" ] || { echo "no such directory: $dir" >&2; exit 2; }
+[ -s "$prompt" ] || { echo "empty prompt file: $prompt" >&2; exit 2; }
+mkdir -p "$out"
+start=$(date +%s)
+case "$agent" in
+  codex|codex:*)
+    model=${agent#codex}
+    model=${model#:}
+    args=(exec -s workspace-write -C "$dir" -o "$out/answer.md")
+    [ -n "$model" ] && args+=(--model "$model")
+    timeout --kill-after=60 "$secs" codex "${args[@]}" - < "$prompt" > "$out/stream.log" 2>&1
+    code=$?
+    ;;
+  agy|agy:*)
+    model=${agent#agy}
+    model=${model#:}
+    args=(-p "$(cat "$prompt")" --sandbox --dangerously-skip-permissions --output-format text)
+    [ -n "$model" ] && args+=(--model "$model")
+    (cd "$dir" && timeout --kill-after=60 "$secs" agy "${args[@]}") > "$out/answer.md" 2> "$out/stderr.log"
+    code=$?
+    ;;
+  *)
+    echo "unknown agent: $agent" >&2
+    exit 2
+    ;;
+esac
+end=$(date +%s)
+printf '{"agent": "%s", "exit": %d, "seconds": %d, "timed_out": %s}\n' "$agent" "$code" "$((end - start))" "$([ $code -eq 124 ] || [ $code -eq 137 ] && echo true || echo false)" > "$out/turn.json"
+cat "$out/turn.json"
+exit $code
